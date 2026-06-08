@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Le Cahier de la Classe</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body class="bg-gray-50 text-gray-800 font-sans">
+
+    <div class="max-w-md mx-auto p-4">
+        <header class="mb-6 text-center bg-white p-4 rounded-xl shadow-sm border border-gray-100">
+            <h1 class="text-2xl font-bold text-indigo-600">Les nouvelles de la classe</h1>
+            <p id="nom-enfant" class="text-sm text-gray-500 mt-1">Chargement...</p>
+        </header>
+
+        <main id="flux-messages" class="space-y-4">
+            </main>
+    </div>
+
+    <script>
+        // 1. Connexion à votre projet Supabase
+        const SUPABASE_URL = "https://qrxooyhkzxxofkkoxhbi.supabase.co";
+        const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFyeG9veWhrenh4b2Zra294aGJpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODA3NTYyNjAsImV4cCI6MjA5NjMzMjI2MH0.__AdANw79rEPHMLt2Qk45iX0TPxayz1TYtJXXBS-_CM";
+        
+        // Déclaration UNIQUE du client
+        const supabaseParentClient = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+        async function chargerEspaceParent() {
+            // Récupérer le token dans l'URL
+            const urlParams = new URLSearchParams(window.location.search);
+            const token = urlParams.get('token');
+
+            if (!token) {
+                document.getElementById('nom-enfant').innerText = "Accès refusé : Aucun jeton fourni.";
+                document.getElementById('nom-enfant').className = "text-sm text-red-500 mt-1 font-semibold";
+                return;
+            }
+
+            // Trouver l'élève correspondant au token
+            const { data: eleves, error: eleveError } = await supabaseParentClient
+                .from('eleves')
+                .select('*')
+                .eq('token_acces', token);
+
+            if (eleveError || !eleves || eleves.length === 0) {
+                document.getElementById('nom-enfant').innerText = "Accès refusé : Jeton invalide.";
+                document.getElementById('nom-enfant').className = "text-sm text-red-500 mt-1 font-semibold";
+                return;
+            }
+
+            const eleve = eleves[0];
+            document.getElementById('nom-enfant').innerText = `Espace personnel de : ${eleve.nom_enfant}`;
+
+            // Récupérer les messages (tous ou spécifiques à l'élève)
+            const { data: messages, error: msgError } = await supabaseParentClient
+                .from('messages')
+                .select('*')
+                .order('date_envoi', { ascending: false });
+
+            const flux = document.getElementById('flux-messages');
+            flux.innerHTML = '';
+
+            if (msgError || !messages || messages.length === 0) {
+                flux.innerHTML = '<p class="text-gray-400 italic text-center mt-8">Aucun message pour le moment.</p>';
+                return;
+            }
+
+            // Filtrer les messages qui concernent cet élève
+            const messagesFiltrés = messages.filter(msg => {
+                return msg.portee === 'tous' || (msg.destinataires && msg.destinataires.includes(eleve.id));
+            });
+
+            if (messagesFiltrés.length === 0) {
+                flux.innerHTML = '<p class="text-gray-400 italic text-center mt-8">Aucun message pour le moment.</p>';
+                return;
+            }
+
+            messagesFiltrés.forEach(msg => {
+                const dateHtml = new Date(msg.date_envoi).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+                
+                let imgHtml = "";
+                if (msg.photo_url) {
+                    imgHtml = `<img src="${msg.photo_url}" class="w-full h-auto rounded-lg mt-3 object-cover max-h-64" alt="Photo jointe">`;
+                }
+
+                flux.innerHTML += `
+                    <article class="bg-white p-4 rounded-xl shadow-sm border border-gray-100">
+                        <span class="text-xs text-gray-400 font-semibold">${dateHtml}</span>
+                        <p class="text-gray-700 mt-2 whitespace-pre-line">${msg.contenu}</p>
+                        ${imgHtml}
+                    </article>
+                `;
+
+                // Enregistrer la lecture pour ce message
+                marquerCommeLu(msg.id, eleve.id);
+            });
+        }
+
+        async function marquerCommeLu(messageId, eleveId) {
+            const { data } = await supabaseParentClient
+                .from('lectures')
+                .select('*')
+                .eq('message_id', messageId)
+                .eq('eleve_id', eleveId);
+
+            if (data && data.length === 0) {
+                await supabaseParentClient
+                    .from('lectures')
+                    .insert([{ message_id: messageId, eleve_id: eleveId }]);
+            }
+        }
+
+        // Lancement
+        chargerEspaceParent();
+    </script>
+</body>
+</html>
